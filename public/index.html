@@ -1,0 +1,136 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Master Project Chatbot — Preview & Embed Guide</title>
+  <style>
+    :root {
+      --bg: #f8fafc;
+      --card: #ffffff;
+      --text: #0f172a;
+      --muted: #475569;
+      --accent: #991b1b;
+      --border: #e2e8f0;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      line-height: 1.6;
+    }
+    .container {
+      max-width: 860px;
+      margin: 40px auto;
+      padding: 0 20px;
+    }
+    .card {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 16px;
+      padding: 24px 28px;
+      margin-bottom: 20px;
+      box-shadow: 0 4px 16px rgba(15, 23, 42, 0.04);
+    }
+    h1 { margin: 0 0 8px; font-size: 26px; color: var(--accent); }
+    h2 { margin: 0 0 12px; font-size: 18px; }
+    p { margin: 0 0 12px; color: var(--muted); }
+    .status-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+      gap: 12px;
+      margin-top: 12px;
+    }
+    .stat {
+      background: #f8fafc;
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 12px 14px;
+    }
+    .stat-label { font-size: 12px; color: var(--muted); }
+    .stat-value { font-size: 16px; font-weight: 700; margin-top: 2px; }
+    pre {
+      background: #0f172a;
+      color: #f8fafc;
+      padding: 14px 16px;
+      border-radius: 10px;
+      overflow-x: auto;
+      font-size: 13px;
+    }
+    .btn {
+      background: var(--accent);
+      color: #fff;
+      border: none;
+      border-radius: 8px;
+      padding: 8px 14px;
+      font-size: 13px;
+      font-weight: 600;
+      cursor: pointer;
+    }
+    .btn:hover { opacity: 0.92; }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <div class="card">
+      <h1>Master Project Chatbot</h1>
+      <p>
+        Live FastAPI + Gemini API assistant for
+        <a href="https://masterproject.c23434.net/" target="_blank" rel="noopener noreferrer">
+          https://masterproject.c23434.net/
+        </a>.
+        Click the floating chat button in the bottom-right corner to test it.
+      </p>
+      <div class="status-grid" id="health-grid">
+        <div class="stat"><div class="stat-label">Backend Status</div><div class="stat-value" id="st-status">Checking...</div></div>
+        <div class="stat"><div class="stat-label">Indexed Chunks</div><div class="stat-value" id="st-chunks">-</div></div>
+        <div class="stat"><div class="stat-label">Semantic Embeddings</div><div class="stat-value" id="st-embed">-</div></div>
+        <div class="stat"><div class="stat-label">Gemini Model</div><div class="stat-value" id="st-model">-</div></div>
+      </div>
+    </div>
+
+    <div class="card">
+      <h2>Embed on Supervisor's Website (1 Line)</h2>
+      <p>
+        Your supervisor does <strong>not</strong> need to share the website repository.
+        They only need to paste this single line right before <code>&lt;/body&gt;</code> on
+        <code>masterproject.c23434.net</code>:
+      </p>
+      <pre id="embed-code">&lt;script src="https://YOUR-VERCEL-DOMAIN.vercel.app/widget.js" defer&gt;&lt;/script&gt;</pre>
+      <button class="btn" type="button" id="copy-btn">Copy Embed Tag</button>
+    </div>
+  </div>
+
+  <script src="/widget.js" defer></script>
+  <script>
+    (function () {
+      var snippet = '<script src="' + window.location.origin + '/widget.js" defer><\/script>';
+      var codeEl = document.getElementById("embed-code");
+      codeEl.textContent = snippet;
+
+      document.getElementById("copy-btn").addEventListener("click", function () {
+        navigator.clipboard.writeText(snippet).then(function () {
+          document.getElementById("copy-btn").textContent = "Copied!";
+          setTimeout(function () {
+            document.getElementById("copy-btn").textContent = "Copy Embed Tag";
+          }, 1800);
+        });
+      });
+
+      fetch("/api/health")
+        .then(function (r) { return r.json(); })
+        .then(function (data) {
+          document.getElementById("st-status").textContent = data.api_key_configured ? "Ready" : "Missing API Key";
+          document.getElementById("st-chunks").textContent = String(data.chunks_loaded || 0);
+          document.getElementById("st-embed").textContent = data.embeddings_enabled ? "Enabled" : "Keyword Fallback";
+          document.getElementById("st-model").textContent = data.model || "-";
+        })
+        .catch(function () {
+          document.getElementById("st-status").textContent = "Offline";
+        });
+    })();
+  </script>
+</body>
+</html>
