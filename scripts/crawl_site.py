@@ -8,11 +8,16 @@ Usage:
     python scripts/crawl_site.py
     python scripts/crawl_site.py --url https://masterproject.c23434.net/ --max-pages 150
     python scripts/crawl_site.py --no-embed
+    python scripts/crawl_site.py --skip-if-unchanged   # used by the scheduled GitHub Action
+
+Embeddings of chunks whose text is unchanged since the last run are reused,
+so only new or edited content is sent to the Gemini embedding API.
 """
 
 from __future__ import annotations
 
 import argparse
+import hashlib
 import io
 import json
 import math
@@ -414,6 +419,54 @@ def crawl_site(
     return documents
 
 
+def _chunk_key(item: dict[str, Any]) -> tuple[str, str, str, str]:
+    return (item["url"], item["title"], item.get("doc_type", ""), item["text"])
+
+
+def content_fingerprint(chunks: list[dict[str, Any]]) -> str:
+    """Order-independent hash of chunk contents, used to detect website changes."""
+    digest = hashlib.sha256()
+    for key in sorted(_chunk_key(item) for item in chunks):
+        digest.update("\x1f".join(key).encode("utf-8"))
+        digest.update(b"\x1e")
+    return digest.hexdigest()
+
+
+def load_previous_kb(path: Path) -> dict[str, Any] | None:
+    if not path.exists():
+        return None
+    try:
+        return json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+
+
+def reuse_embeddings(
+    chunks: list[dict[str, Any]],
+    previous: dict[str, Any] | None,
+    embedding_model: str,
+    embedding_dim: int,
+) -> int:
+    """Copy embeddings from the previous knowledge base onto unchanged chunks."""
+    if not previous:
+        return 0
+    meta = previous.get("metadata", {})
+    if meta.get("embedding_model") != embedding_model or meta.get("embedding_dim") != embedding_dim:
+        return 0
+    known = {
+        _chunk_key(item): item["embedding"]
+        for item in previous.get("chunks", [])
+        if item.get("embedding")
+    }
+    reused = 0
+    for item in chunks:
+        emb = known.get(_chunk_key(item))
+        if emb:
+            item["embedding"] = emb
+            reused += 1
+    return reused
+
+
 def build_knowledge_base(
     documents: list[dict[str, Any]],
     base_url: str,
@@ -421,6 +474,7 @@ def build_knowledge_base(
     embedding_model: str,
     embedding_dim: int,
     compute_embeddings: bool,
+    previous: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Chunk crawled documents and build the serializable knowledge_base payload."""
     chunks: list[dict[str, Any]] = []
@@ -439,9 +493,14 @@ def build_knowledge_base(
     has_embeddings = False
     if compute_embeddings and chunks:
         if api_key and api_key != "your_gemini_api_key_here":
-            has_embeddings = embed_chunks(
-                chunks, api_key=api_key, model=embedding_model, dim=embedding_dim
-            )
+            reused = reuse_embeddings(chunks, previous, embedding_model, embedding_dim)
+            missing = [item for item in chunks if not item.get("embedding")]
+            print(f"[embed] Reusing {reused} unchanged embeddings; {len(missing)} chunks to embed")
+            has_embeddings = True
+            if missing:
+                has_embeddings = embed_chunks(
+                    missing, api_key=api_key, model=embedding_model, dim=embedding_dim
+                )
         else:
             print(
                 "[warn] GEMINI_API_KEY is missing; saving text chunks without embeddings. "
@@ -456,6 +515,7 @@ def build_knowledge_base(
             "embedding_dim": embedding_dim if has_embeddings else 0,
             "page_count": len(documents),
             "chunk_count": len(chunks),
+            "content_hash": content_fingerprint(chunks),
         },
         "chunks": chunks,
     }
@@ -480,7 +540,21 @@ def main() -> None:
     )
     parser.add_argument("--no-docs", action="store_true", help="Skip linked PDF/DOCX extraction")
     parser.add_argument("--no-embed", action="store_true", help="Skip Gemini embedding generation")
+    parser.add_argument(
+        "--skip-if-unchanged",
+        action="store_true",
+        help="Leave the knowledge base untouched when the crawled content has not changed",
+    )
+    parser.add_argument(
+        "--min-ratio",
+        type=float,
+        default=0.5,
+        help="Refuse to save if the new crawl has fewer than this share of the previous chunks "
+        "(protects against a half-failed crawl while the site is down); 0 disables",
+    )
     args = parser.parse_args()
+    output_path = Path(args.output)
+    previous = load_previous_kb(output_path)
 
     documents = crawl_site(
         start_urls=args.url,
@@ -503,6 +577,23 @@ def main() -> None:
         else f"{parsed_primary.scheme}://{parsed_primary.netloc}/"
     )
 
+    if previous is not None:
+        new_chunks = [
+            {"url": d["url"], "title": d["title"], "doc_type": d["doc_type"], "text": piece}
+            for d in documents
+            for piece in chunk_text(d["text"])
+        ]
+        old_chunks = previous.get("chunks", [])
+        if args.skip_if_unchanged and content_fingerprint(new_chunks) == content_fingerprint(old_chunks):
+            print("[unchanged] Website content is the same as the saved knowledge base; nothing to do.")
+            return
+        if args.min_ratio > 0 and len(new_chunks) < args.min_ratio * len(old_chunks):
+            print(
+                f"[error] New crawl has only {len(new_chunks)} chunks vs {len(old_chunks)} before; "
+                "the site may be partly down. Not saving (use --min-ratio 0 to override)."
+            )
+            raise SystemExit(1)
+
     kb = build_knowledge_base(
         documents=documents,
         base_url=metadata_base_url,
@@ -510,9 +601,9 @@ def main() -> None:
         embedding_model=embedding_model,
         embedding_dim=embedding_dim,
         compute_embeddings=not args.no_embed,
+        previous=previous,
     )
 
-    output_path = Path(args.output)
     output_path.parent.mkdir(parents=True, exist_ok=True)
     output_path.write_text(json.dumps(kb, ensure_ascii=False), encoding="utf-8")
     size_kb = output_path.stat().st_size / 1024

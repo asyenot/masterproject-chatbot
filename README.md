@@ -33,7 +33,7 @@ Then crawl and index the website into `api/data/knowledge_base.json`:
 python scripts/crawl_site.py
 ```
 
-> Re-run `python scripts/crawl_site.py` and redeploy whenever your supervisor updates dates, templates, or guidelines on the site.
+> The GitHub Action in `.github/workflows/refresh-knowledge-base.yml` re-crawls the site every day at 02:00 Malaysia time. When pages or documents change, it re-embeds only the changed text and commits the new knowledge base, and Vercel redeploys. To set it up, add a `GEMINI_API_KEY` repository secret on GitHub (**Settings → Secrets and variables → Actions**). To refresh right away, open **Actions → Refresh knowledge base → Run workflow**, or run `python scripts/crawl_site.py` locally and push.
 
 ---
 

@@ -1,0 +1,55 @@
+name: Refresh knowledge base
+
+# Re-crawls https://masterproject.c23434.net every day. If any page or linked
+# PDF/DOCX changed, it re-embeds only the changed text and commits the new
+# api/data/knowledge_base.json; that push makes Vercel redeploy the chatbot.
+# If nothing changed, it commits nothing (so no redeploy).
+
+on:
+  schedule:
+    - cron: "0 18 * * *" # 18:00 UTC = 02:00 Malaysia time
+  workflow_dispatch: # "Run workflow" button in the Actions tab
+
+permissions:
+  contents: write
+
+concurrency:
+  group: refresh-knowledge-base
+  cancel-in-progress: false
+
+jobs:
+  refresh:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+
+      - name: Install dependencies
+        run: pip install -r requirements.txt -r requirements-crawl.txt
+
+      - name: Crawl website and update knowledge base
+        env:
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+        run: |
+          if [ -z "$GEMINI_API_KEY" ]; then
+            echo "::error::Add a GEMINI_API_KEY repository secret (Settings > Secrets and variables > Actions)."
+            exit 1
+          fi
+          python scripts/crawl_site.py --skip-if-unchanged
+
+      - name: Commit if the website changed
+        run: |
+          if git diff --quiet -- api/data/knowledge_base.json; then
+            echo "No website changes; nothing to commit."
+            exit 0
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add api/data/knowledge_base.json
+          git commit -m "Refresh knowledge base from masterproject.c23434.net"
+          git push
