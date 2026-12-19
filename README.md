@@ -56,7 +56,7 @@ python -m unittest discover -s tests -v
 ## Step 3: Deploy to Vercel
 
 1. Push this project to a GitHub/GitLab/Bitbucket repository (make sure `api/data/knowledge_base.json` **is committed** after running `crawl_site.py`, and `.env` is **not** committed).
-2. Import the repository in **Vercel** (Framework Preset: *Other* or auto-detected FastAPI).
+2. Import the repository in **Vercel** (Framework Preset: *FastAPI*; `pyproject.toml` points Vercel at `api.index:app`).
 3. In Vercel **Project Settings → Environment Variables**, add:
    - `GEMINI_API_KEY` = your Gemini API key
    - `ALLOWED_ORIGINS` = `https://masterproject.c23434.net,https://YOUR-PROJECT.vercel.app`
